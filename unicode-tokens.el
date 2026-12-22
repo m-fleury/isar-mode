@@ -1,4 +1,4 @@
-;;; unicode-tokens.el --- Support for control and symbol tokens
+;;; unicode-tokens.el --- Support for control and symbol tokens -*- lexical-binding: t -*-
 ;;
 ;; Copyright(C) 2008-2010 David Aspinall / LFCS Edinburgh
 ;; Author:    David Aspinall <David.Aspinall@ed.ac.uk>
@@ -274,7 +274,9 @@ This is used for an approximate reverse mapping, see `unicode-tokens-paste'.")
              unicode-tokens-font-family-alternatives)))
 
 (defface unicode-tokens-symbol-font-face
- '((t :family "STIXGeneral"))      ;; best, but needs installation/config
+  '(
+    (t :family "Iosevka"))
+;;    (t :family "STIXGeneral"))      ;; best, but needs installation/config
 ;  '((t :family "DejaVu Sans Mono")) ;; more reliable default on Ubuntu
   "The default font used for symbols.  Only :family and :slant attributes are used."
   :group 'unicode-tokens-faces)
@@ -353,6 +355,30 @@ This is used for an approximate reverse mapping, see `unicode-tokens-paste'.")
 Used in `unicode-tokens-token-symbol-map', `unicode-tokens-control-regions',
 and `unicode-tokens-control-characters'.
 Several symbols can be used at once, in `unicode-tokens-token-symbol-map'.")
+
+(defconst unicode-tokens-subscript-unicode-map
+  '((?0 . ?₀) (?1 . ?₁) (?2 . ?₂) (?3 . ?₃) (?4 . ?₄)
+    (?5 . ?₅) (?6 . ?₆) (?7 . ?₇) (?8 . ?₈) (?9 . ?₉)
+    (?+ . ?₊) (?- . ?₋) (?= . ?₌) (?\( . ?₍) (?\) . ?₎)
+    (?a . ?ₐ) (?e . ?ₑ) (?h . ?ₕ) (?i . ?ᵢ) (?j . ?ⱼ)
+    (?k . ?ₖ) (?l . ?ₗ) (?m . ?ₘ) (?n . ?ₙ) (?o . ?ₒ)
+    (?p . ?ₚ) (?r . ?ᵣ) (?s . ?ₛ) (?t . ?ₜ) (?u . ?ᵤ)
+    (?v . ?ᵥ) (?x . ?ₓ))
+  "Alist mapping ASCII characters to Unicode subscript characters.
+Used to display subscripts on text terminals, where the
+`(display (raise ...))' property is not available.")
+
+(defconst unicode-tokens-superscript-unicode-map
+  '((?0 . ?⁰) (?1 . ?¹) (?2 . ?²) (?3 . ?³) (?4 . ?⁴)
+    (?5 . ?⁵) (?6 . ?⁶) (?7 . ?⁷) (?8 . ?⁸) (?9 . ?⁹)
+    (?+ . ?⁺) (?- . ?⁻) (?= . ?⁼) (?\( . ?⁽) (?\) . ?⁾)
+    (?a . ?ᵃ) (?b . ?ᵇ) (?c . ?ᶜ) (?d . ?ᵈ) (?e . ?ᵉ)
+    (?f . ?ᶠ) (?g . ?ᵍ) (?h . ?ʰ) (?i . ?ⁱ) (?j . ?ʲ)
+    (?k . ?ᵏ) (?l . ?ˡ) (?m . ?ᵐ) (?n . ?ⁿ) (?o . ?ᵒ)
+    (?p . ?ᵖ) (?r . ?ʳ) (?s . ?ˢ) (?t . ?ᵗ) (?u . ?ᵘ)
+    (?v . ?ᵛ) (?w . ?ʷ) (?x . ?ˣ) (?y . ?ʸ) (?z . ?ᶻ))
+  "Alist mapping ASCII characters to Unicode superscript characters.
+See `unicode-tokens-subscript-unicode-map'.")
 
 (define-widget 'unicode-tokens-token-symbol-map 'lazy
   "Type for customize variables used to set `unicode-tokens-token-symbol-map'."
@@ -614,6 +640,32 @@ Optional argument FACENIL means set the face property to nil, unless 'face is in
     (add-to-invisibility-spec 'unicode-tokens-show-controls))
   (redraw-display))
 
+(defun unicode-tokens-script-display-props (symbs matchno)
+  "Return a `display' property mapping sub/superscript text to Unicode.
+SYMBS is the list of property symbols of the control token, MATCHNO
+selects the matched buffer text the token applies to.  On graphical
+displays return nil: the `(display (raise ...))' property already
+handles sub/superscripts.  On text terminals, map each character of
+the matched text through `unicode-tokens-subscript-unicode-map' or
+`unicode-tokens-superscript-unicode-map'; if every character has a
+displayable Unicode equivalent, return a `display' property showing
+the mapped string, otherwise nil."
+  (if (display-graphic-p)
+      nil
+    (let ((map (cond ((memq 'sub symbs) unicode-tokens-subscript-unicode-map)
+                     ((memq 'sup symbs) unicode-tokens-superscript-unicode-map))))
+      (when map
+        (let ((text (match-string matchno))
+              (chars nil)
+              (ok t))
+          (dolist (c (string-to-list text))
+            (let ((r (cdr (assoc c map))))
+              (if (and r (char-displayable-p r))
+                  (push r chars)
+                (setq ok nil))))
+          (when (and ok chars)
+            (list 'display (apply #'string (nreverse chars)))))))))
+
 (defun unicode-tokens-control-char (name s &rest props)
   `(,(format unicode-tokens-control-char-format-regexp (regexp-quote s))
     (1 '(face nil invisible unicode-tokens-show-controls) prepend)
@@ -621,6 +673,8 @@ Optional argument FACENIL means set the face property to nil, unless 'face is in
     ;; (2 ',(unicode-tokens-symbs-to-props props t) prepend)
     (2 (unicode-tokens-prepend-text-properties-in-match
         ',(unicode-tokens-symbs-to-props props t) 2) prepend)
+    (2 (unicode-tokens-prepend-text-properties-in-match
+        (unicode-tokens-script-display-props ',props 2) 2) prepend)
     ))
 
 (defun unicode-tokens-control-region (name start end &rest props)
@@ -631,6 +685,8 @@ Optional argument FACENIL means set the face property to nil, unless 'face is in
     ;; (2 ',(unicode-tokens-symbs-to-props props t) prepend)
     (2 (unicode-tokens-prepend-text-properties-in-match
         ',(unicode-tokens-symbs-to-props props t) 2) prepend)
+    (2 (unicode-tokens-prepend-text-properties-in-match
+        (unicode-tokens-script-display-props ',props 2) 2) prepend)
     (3 '(face nil invisible unicode-tokens-show-controls) prepend)
     ))
 
